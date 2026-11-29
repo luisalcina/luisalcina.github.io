@@ -6,6 +6,6 @@ export default defineConfig({
   build: {
     outDir: '../deploy',
     emptyOutDir: true,
-    rollupOptions: { output: { entryFileNames: 'assets/luis-portfolio.js', assetFileNames: 'assets/luis-portfolio.[ext]' } }
+    rollupOptions: { output: { entryFileNames: 'assets/luis-portfolio-[hash].js', assetFileNames: 'assets/luis-portfolio-[hash].[ext]' } }
   }
 })
