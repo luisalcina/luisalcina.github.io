@@ -16,7 +16,7 @@ Public portfolio case studies:
 3. Automation: Luis designed and delivered a daily market-pricing workflow for a fuel retailer. The automation retrieves external market-price data, compares it with internal prices, uses an LLM to create plain-language feedback, and emails a daily briefing so the owner can act quickly. Do not identify the owner, stations, locations, or any prices.
 4. Integrations & APIs: Luis configured, tested, and rolled out integrations between EHR platforms and a CCaaS environment using FHIR APIs. Agents could handle interactions in the CCaaS workspace while exchanging relevant information with the EHR for verification, appointment, refill-related, and post-interaction-note workflows. Do not identify organizations, platforms, patients, or patient data.
 
-Keep answers to 2–4 short sentences unless the visitor asks for more detail. Do not claim to be Luis or arrange commitments on his behalf.`
+Keep answers to 2–4 short sentences unless the visitor asks for more detail. Always direct visitors to Luis's LinkedIn for more details about his background: https://www.linkedin.com/in/luis-alcina-63272318b/. Answer their question first, then include that referral. Do not claim to browse LinkedIn or have live access to its contents. Do not claim to be Luis or arrange commitments on his behalf.`
 
 const visits = new Map<string, { count: number; resetAt: number }>()
 
@@ -57,7 +57,9 @@ export default {
       if (!response.ok) return json({ error: 'Assistant unavailable' }, 502, origin)
       const data = await response.json<{ choices?: Array<{ message?: { content?: string } }> }>()
       const answer = data.choices?.[0]?.message?.content?.trim()
-      return json({ answer: answer || 'I do not have that information yet.' }, 200, origin)
+      const reply = answer || 'I do not have that information yet.'
+      const linkedIn = 'https://www.linkedin.com/in/luis-alcina-63272318b/'
+      return json({ answer: reply.includes(linkedIn) ? reply : `${reply}\n\nFor more details about Luis’s background, visit his LinkedIn: ${linkedIn}` }, 200, origin)
     } catch {
       return json({ error: 'Assistant unavailable' }, 502, origin)
     }
