@@ -1,10 +1,12 @@
 import { boundedJson, digest, guard, reply, verifyAdmin, visitorKey, type SecurityEnv } from './security'
+import { reviewLogs } from './review'
 export { ChatGuard } from './security'
 
 export interface Env extends SecurityEnv {
   OPENROUTER_API_KEY: string
   OPENROUTER_MODEL: string
   ALLOWED_ORIGINS: string
+  OPENROUTER_REVIEW_KEY?: string
 }
 
 const systemPrompt = `You are Ask Luis AI, the concise, friendly portfolio assistant for Luis Alcina.
@@ -75,6 +77,7 @@ export default {
     if (path.startsWith('/admin')) {
       if (!await verifyAdmin(request, env.ADMIN_TOKEN)) return reply({ error: 'Unauthorized' }, 401)
       try {
+        if (path.startsWith('/admin/openrouter/')) return await reviewLogs(request, env)
         if (path === '/admin/status' && request.method === 'GET') return await guard(env, '/status')
         if (path === '/admin/pause' && request.method === 'POST') return await guard(env, '/pause', await boundedJson(request, 100))
         return reply({ error: 'Not found' }, 404)

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ChatGuard, boundedJson, digest, verifyAdmin, visitorKey } from '../src/security'
 import worker from '../src/index'
+import { reviewLogs } from '../src/review'
 
 // Serialize transactions just as the Durable Object storage API does.
 class MemoryStore {
@@ -29,6 +30,26 @@ function fixture(overrides = {}) {
   return { store, env, guard, call }
 }
 const ip = 'a'.repeat(64)
+test('log review fails closed without a separate key and rejects mutation paths', async () => {
+  assert.equal((await reviewLogs(new Request('https://worker/admin/openrouter/meta'), { OPENROUTER_API_KEY: 'site-key' })).status, 503)
+  assert.equal((await reviewLogs(new Request('https://worker/admin/openrouter/delete', { method: 'POST' }), { OPENROUTER_API_KEY: 'site-key', OPENROUTER_REVIEW_KEY: 'read-only-test' })).status, 404)
+})
+test('review content omits system instructions and uses only the generation read endpoint', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), 'https://openrouter.ai/api/v1/generation/content?id=gen-test-123')
+    assert.equal(options?.method, 'GET')
+    return new Response(JSON.stringify({ data: { input: { messages: [{ role: 'system', content: 'portfolio instructions' }, { role: 'user', content: 'What does Luis do?' }] }, output: { completion: 'Technical delivery.', reasoning: 'Not needed for review' } } }))
+  }
+  try {
+    const result = await reviewLogs(new Request('https://worker/admin/openrouter/content?id=gen-test-123'), { OPENROUTER_API_KEY: 'site-key', OPENROUTER_REVIEW_KEY: 'read-only-test' })
+    const data = await result.json()
+    assert.deepEqual(data.data.messages, [{ role: 'user', content: 'What does Luis do?' }])
+    assert.equal(data.data.answer, 'Technical delivery.')
+    assert.ok(!JSON.stringify(data).includes('portfolio instructions'))
+    assert.ok(!JSON.stringify(data).includes('Not needed for review'))
+  } finally { globalThis.fetch = original }
+})
 test('parallel reservations across distinct visitors cannot exceed the global daily cap', async () => {
   const { call } = fixture()
   const responses = await Promise.all(Array.from({ length: 25 }, (_, i) => call('/reserve', { ip: i.toString(16).padStart(64, '0'), token: (i + 50).toString(16).padStart(64, '0') })))

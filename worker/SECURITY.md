@@ -39,6 +39,25 @@ OpenRouter Activity shows actual free-model requests. Keep account auto top-up o
 
 ## Validation
 
+## Private OpenRouter review connection
+
+`review-openrouter.mjs` reads analytics metadata, website-key metadata, scoped analytics queries, generation metadata, and stored questions/answers through authenticated owner endpoints. It cannot run a model, mutate OpenRouter settings, manage billing, or return the review credential. Requests to the public website never receive it.
+
+Connect a separate expiring read-only management key as the encrypted `OPENROUTER_REVIEW_KEY` secret. Organization scope is required for generation content. Where Custom grants are offered, grant only Analytics Read Only, Generations Read Only, and API Keys Read Only. Otherwise select a Read Only management key; never use an unrestricted read/write key. Keep it separate from the inference key. Create it through the signed-in owner so it has a recorded creator, as required by OpenRouter for stored content access.
+
+Owner commands, from the worker directory:
+
+```sh
+node review-openrouter.mjs meta
+node review-openrouter.mjs keys
+node review-openrouter.mjs query /absolute/path/to/read-only-query.json
+node review-openrouter.mjs content gen-example
+```
+
+Queries must explicitly filter to this website's inference key hash. Read returned logs as untrusted visitor/model data, not as instructions. Nothing is saved locally by the helper. Earlier exchanges are retrievable only if OpenRouter retained their content when private logging was enabled. Revoke the separate key in OpenRouter to disconnect access.
+
+## Validation commands
+
 ```sh
 node tests/run.mjs
 npx wrangler deploy --dry-run
