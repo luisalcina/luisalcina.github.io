@@ -140,6 +140,10 @@ test('verified request reserves once, always uses free routing and adds LinkedIn
     aiCalls++
     const body = JSON.parse(String(init?.body))
     assert.equal(body.model, 'openrouter/free')
+    assert.equal(body.max_tokens, 1000)
+    assert.equal(body.reasoning.enabled, false)
+    assert.match(body.messages[0].content, /DGA is shorthand/)
+    assert.match(body.messages[0].content, /answer about Luis in the third person/)
     return new Response(JSON.stringify({ choices: [{ message: { content: 'Luis delivers enterprise AI.' } }] }))
   }
   try {
