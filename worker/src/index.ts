@@ -1,4 +1,7 @@
-export interface Env {
+import { boundedJson, digest, guard, reply, verifyAdmin, visitorKey, type SecurityEnv } from './security'
+export { ChatGuard } from './security'
+
+export interface Env extends SecurityEnv {
   OPENROUTER_API_KEY: string
   OPENROUTER_MODEL: string
   ALLOWED_ORIGINS: string
@@ -56,49 +59,80 @@ Public portfolio case studies:
 
 Keep answers to 2–4 short sentences unless the visitor asks for more detail. Always direct visitors to Luis's LinkedIn for more details about his background: https://www.linkedin.com/in/luis-alcina-63272318b/. Answer their question first, then include that referral. Do not claim to browse LinkedIn or have live access to its contents. Do not claim to be Luis or arrange commitments on his behalf.`
 
-const visits = new Map<string, { count: number; resetAt: number }>()
-
 const json = (body: unknown, status = 200, origin?: string) => new Response(JSON.stringify(body), {
   status,
   headers: {
     'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
     ...(origin ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' } : {})
   }
 })
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname
+    if (path.startsWith('/admin')) {
+      if (!await verifyAdmin(request, env.ADMIN_TOKEN)) return reply({ error: 'Unauthorized' }, 401)
+      try {
+        if (path === '/admin/status' && request.method === 'GET') return await guard(env, '/status')
+        if (path === '/admin/pause' && request.method === 'POST') return await guard(env, '/pause', await boundedJson(request, 100))
+        return reply({ error: 'Not found' }, 404)
+      } catch { return reply({ error: 'Controls unavailable' }, 503) }
+    }
     const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean)
     const origin = request.headers.get('Origin') || ''
     if (!origin || !allowedOrigins.includes(origin)) return json({ error: 'Origin not allowed' }, 403)
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' } })
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' } })
+    const configured = Boolean(env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY && env.IP_HASH_SECRET && env.CHAT_GUARD && env.OPENROUTER_API_KEY && env.OPENROUTER_MODEL === 'openrouter/free' && !/^[123]x/.test(env.TURNSTILE_SITE_KEY))
+    if (path === '/config' && request.method === 'GET') {
+      try {
+        if (!configured || env.CHAT_ENABLED !== 'true') return json({ enabled: false, siteKey: null }, 200, origin)
+        const status = await guard(env, '/status')
+        if (!status.ok) throw new Error('Guard unavailable')
+        const health = await status.json() as { paused?: boolean }
+        return json({ enabled: health.paused === false, siteKey: env.TURNSTILE_SITE_KEY }, 200, origin)
+      } catch { return json({ enabled: false, siteKey: null }, 200, origin) }
+    }
+    if (path !== '/') return json({ error: 'Not found' }, 404, origin)
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, origin)
-    if (!env.OPENROUTER_API_KEY || !env.OPENROUTER_MODEL) return json({ error: 'Assistant is not configured' }, 503, origin)
-
-    const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
-    const now = Date.now()
-    const visit = visits.get(ip)
-    const current = !visit || visit.resetAt < now ? { count: 0, resetAt: now + 60_000 } : visit
-    if (current.count >= 10) return json({ error: 'Please wait a moment before asking another question.' }, 429, origin)
-    visits.set(ip, { ...current, count: current.count + 1 })
-
-    let message: unknown
-    try { ({ message } = await request.json()) } catch { return json({ error: 'Invalid request body' }, 400, origin) }
+    if (!configured || env.CHAT_ENABLED !== 'true') return json({ error: 'Chat is temporarily paused. Please connect with Luis on LinkedIn.' }, 503, origin)
+    let message: unknown, turnstileToken: unknown
+    try { ({ message, turnstileToken } = await boundedJson(request)) } catch { return json({ error: 'Please send a valid question under 1,200 characters.' }, 400, origin) }
     if (typeof message !== 'string' || !message.trim() || message.length > 1200) return json({ error: 'Please enter a question under 1,200 characters.' }, 400, origin)
-
+    if (typeof turnstileToken !== 'string' || !turnstileToken || turnstileToken.length > 2048) return json({ error: 'Please complete the verification before sending.' }, 403, origin)
+    const ip = request.headers.get('CF-Connecting-IP')
+    if (!ip) return json({ error: 'Unable to verify this request.' }, 403, origin)
     try {
+      const ipHash = await visitorKey(ip, env.IP_HASH_SECRET)
+      const check = await guard(env, '/attempt', { ip: ipHash })
+      if (!check.ok) return json(await check.json(), check.status, origin)
+      const verification = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret: env.TURNSTILE_SECRET_KEY, response: turnstileToken, remoteip: ip }), signal: AbortSignal.timeout(8000)
+      })
+      const verified = await verification.json() as { success?: boolean; hostname?: string; action?: string }
+      if (!verification.ok || !verified.success || verified.hostname !== new URL(origin).hostname || verified.action !== 'portfolio-chat') return json({ error: 'Verification expired or failed. Please try again.' }, 403, origin)
+      const reservation = await guard(env, '/reserve', { ip: ipHash, token: await digest(turnstileToken) })
+      if (!reservation.ok) return json(await reservation.json(), reservation.status, origin)
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json', 'HTTP-Referer': origin, 'X-Title': 'Luis Alcina Portfolio' },
-        body: JSON.stringify({ model: env.OPENROUTER_MODEL, messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: message.trim() }], max_tokens: 350, temperature: 0.25 })
+        // Free-only is enforced here, not left to an editable model choice.
+        body: JSON.stringify({ model: 'openrouter/free', messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: message.trim() }], max_tokens: 350, temperature: 0.25 }),
+        signal: AbortSignal.timeout(25000)
       })
-      if (!response.ok) return json({ error: 'Assistant unavailable' }, 502, origin)
+      if (!response.ok) {
+        console.warn(JSON.stringify({ event: 'ai_provider_error', status: response.status }))
+        return json({ error: 'The assistant is unavailable right now. Please connect with Luis on LinkedIn.' }, 502, origin)
+      }
       const data = await response.json<{ choices?: Array<{ message?: { content?: string } }> }>()
       const answer = data.choices?.[0]?.message?.content?.trim()
       const reply = answer || 'I do not have that information yet.'
       const linkedIn = 'https://www.linkedin.com/in/luis-alcina-63272318b/'
       return json({ answer: reply.includes(linkedIn) ? reply : `${reply}\n\nFor more details about Luis’s background, visit his LinkedIn: ${linkedIn}` }, 200, origin)
     } catch {
+      console.error(JSON.stringify({ event: 'chat_request_failed' }))
       return json({ error: 'Assistant unavailable' }, 502, origin)
     }
   }

@@ -5,5 +5,22 @@ workers_dev = true
 
 [vars]
 ALLOWED_ORIGINS = "https://www.luisalcina.com,https://luisalcina.com"
+CHAT_ENABLED = "true"
+DAILY_REQUEST_LIMIT = "40"
+PER_IP_DAILY_LIMIT = "15"
+PER_IP_MINUTE_LIMIT = "5"
+GLOBAL_MINUTE_LIMIT = "10"
+
+[[durable_objects.bindings]]
+name = "CHAT_GUARD"
+class_name = "ChatGuard"
+
+[[migrations]]
+tag = "chat-guard-v1"
+new_sqlite_classes = ["ChatGuard"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
 # Set OPENROUTER_MODEL with: npx wrangler secret put OPENROUTER_MODEL
 # Keeping the model name in a secret lets you change it without a source update.
