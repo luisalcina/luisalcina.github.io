@@ -144,6 +144,10 @@ test('verified request reserves once, always uses free routing and adds LinkedIn
     assert.equal(body.reasoning.enabled, false)
     assert.match(body.messages[0].content, /DGA is shorthand/)
     assert.match(body.messages[0].content, /answer about Luis in the third person/)
+    assert.match(body.messages[0].content, /Nextiva is Luis's only confirmed current employer/)
+    assert.match(body.messages[0].content, /all DGA and Alpha Drive AI roles are FORMER employment/)
+    assert.match(body.messages[0].content, /politely correct false premises instead of agreeing/)
+    assert.match(body.messages[0].content, /So Luis works in 2 places/)
     return new Response(JSON.stringify({ choices: [{ message: { content: 'Luis delivers enterprise AI.' } }] }))
   }
   try {
