@@ -17,7 +17,7 @@ const options = {
 }
 // Secret updates can reach Cloudflare locations at slightly different times.
 let response
-for (let i = 0; i < 12; i++) {
+for (let i = 0; i < 60; i++) {
   response = await fetch(`https://luis-ai.luisalcinap.workers.dev/admin/${endpoint}`, options)
   if (![401, 403].includes(response.status)) break
   await new Promise(resolve => setTimeout(resolve, 1000))
