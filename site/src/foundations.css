@@ -1,0 +1,10 @@
+.case-study[hidden]{display:none}
+footer{--text:#f4f7ff;--muted:#b7c3db;--blue:#5ee9ff;--violet:#9b73ff;--line:rgba(171,190,234,.24);color:var(--text)}
+footer h2{color:var(--text)}
+.contact-actions{display:flex;flex-wrap:wrap;gap:14px 24px;margin-top:24px}
+.contact-actions a{color:var(--blue);font-size:1rem;text-underline-offset:5px}
+.location{color:var(--muted);font-size:1rem;margin-top:24px}
+.footer-row .contact-actions{margin-top:0}
+.analytics-notice{max-width:850px;color:#b7c3db;font-size:.875rem;line-height:1.7;margin-top:32px}
+footer .contact-actions a,footer .footer-link{color:#a3eeff}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto!important}*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}

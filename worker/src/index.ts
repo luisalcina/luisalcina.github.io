@@ -1,5 +1,6 @@
 import { boundedJson, digest, guard, reply, verifyAdmin, visitorKey, type SecurityEnv } from './security'
 import { reviewLogs } from './review'
+import { validEvent } from './analytics'
 export { ChatGuard } from './security'
 
 export interface Env extends SecurityEnv {
@@ -83,6 +84,7 @@ export default {
       try {
         if (path.startsWith('/admin/openrouter/')) return await reviewLogs(request, env)
         if (path === '/admin/status' && request.method === 'GET') return await guard(env, '/status')
+        if (path === '/admin/analytics' && request.method === 'GET') return await guard(env, '/analytics')
         if (path === '/admin/pause' && request.method === 'POST') return await guard(env, '/pause', await boundedJson(request, 100))
         return reply({ error: 'Not found' }, 404)
       } catch { return reply({ error: 'Controls unavailable' }, 503) }
@@ -100,6 +102,14 @@ export default {
         const health = await status.json() as { paused?: boolean }
         return json({ enabled: health.paused === false, siteKey: env.TURNSTILE_SITE_KEY }, 200, origin)
       } catch { return json({ enabled: false, siteKey: null }, 200, origin) }
+    }
+    if (path === '/events' && request.method === 'POST') {
+      try {
+        const event = await boundedJson(request, 200)
+        if (!validEvent(event)) return json({ error: 'Invalid event' }, 400, origin)
+        const result = await guard(env, '/event', event)
+        return json(await result.json(), result.status, origin)
+      } catch { return json({ error: 'Analytics unavailable' }, 503, origin) }
     }
     if (path !== '/') return json({ error: 'Not found' }, 404, origin)
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, origin)

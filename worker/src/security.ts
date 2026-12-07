@@ -1,3 +1,4 @@
+import { validEvent, type DailyAnalytics } from './analytics'
 // This object has one stable ID for the whole website. Transactions make limits
 // shared across Worker instances and reserve capacity before any paid API call.
 type Store = {
@@ -94,6 +95,31 @@ export class ChatGuard {
       console.warn(JSON.stringify({ event: 'chat_pause_changed', paused: data.paused }))
       return reply({ paused: data.paused })
     }
+    if (path === '/analytics') {
+      const today = new Date().toISOString().slice(0, 10)
+      const cutoff = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10)
+      const rows = await this.ctx.storage.list<DailyAnalytics>({ prefix: 'analytics:' })
+      return reply({ timezone: 'UTC', retentionDays: 30, note: 'Aggregate event counts, not unique people. Automated traffic and repeat actions may be included. CV counts measure link clicks, not completed downloads.', days: [...rows.values()].filter(row => row.day >= cutoff && row.day <= today).map(({ day, events, sources }) => ({ day, events, sources })) })
+    }
+    if (path === '/event') {
+      if (!validEvent(data as Record<string, unknown>)) return reply({ error: 'Invalid event' }, 400)
+      const item = data as unknown as { event: string; source: string }
+      const now = Date.now(), day = new Date(now).toISOString().slice(0, 10), minute = Math.floor(now / 60000)
+      const accepted = await this.ctx.storage.transaction(async store => {
+        const key = `analytics:${day}`
+        const row = await store.get<DailyAnalytics>(key) || { day, total: 0, minute, minuteCount: 0, events: {}, sources: {} }
+        if (row.minute !== minute) { row.minute = minute; row.minuteCount = 0 }
+        // Fixed key space and hard write caps; telemetry cannot spend AI quota.
+        if (row.total >= 2000 || row.minuteCount >= 60) return false
+        row.total++; row.minuteCount++
+        row.events[item.event] = (row.events[item.event] || 0) + 1
+        if (item.event === 'page_view') row.sources[item.source] = (row.sources[item.source] || 0) + 1
+        await store.put(key, row)
+        return true
+      })
+      await this.ctx.storage.setAlarm(Date.parse(`${day}T00:00:00Z`) + 86400000 + 1000)
+      return reply({ accepted }, accepted ? 200 : 429)
+    }
     if (!['/status', '/attempt', '/reserve'].includes(path)) return reply({ error: 'Not found' }, 404)
     const now = Date.now(), day = new Date(now).toISOString().slice(0, 10), caps = settings(this.env)
     const result = await this.ctx.storage.transaction(async store => {
@@ -154,6 +180,10 @@ export class ChatGuard {
   async alarm() {
     await this.ctx.storage.transaction(async store => {
       const today = new Date().toISOString().slice(0, 10)
+      const cutoff = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10)
+      const analytics = await store.list({ prefix: 'analytics:' })
+      const oldAnalytics = [...analytics.keys()].filter(key => key.slice(10) < cutoff)
+      if (oldAnalytics.length) await store.delete(oldAnalytics)
       for (const prefix of ['ip:', 'calls:']) {
         const entries = await store.list({ prefix })
         const expired = [...entries.keys()].filter(key => key.slice(prefix.length, prefix.length + 10) < today)
@@ -163,5 +193,10 @@ export class ChatGuard {
       const expiredTokens = [...tokens].filter(([, timestamp]) => timestamp < Date.now() - 600000).map(([key]) => key)
       for (let i = 0; i < expiredTokens.length; i += 100) await store.delete(expiredTokens.slice(i, i + 100))
     })
+    // Keep retention effective even if the site receives no more events.
+    if ((await this.ctx.storage.list({ prefix: 'analytics:' })).size) {
+      const today = new Date().toISOString().slice(0, 10)
+      await this.ctx.storage.setAlarm(Date.parse(`${today}T00:00:00Z`) + 86400000 + 1000)
+    }
   }
 }

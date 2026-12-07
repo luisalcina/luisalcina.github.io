@@ -1,0 +1,8 @@
+node_modules/
+deploy/
+site/.prerender/
+*.tsbuildinfo
+.wrangler/
+site/vite.config.js
+site/vite.config.d.ts
+site/public/images/luis-alcina-social.png

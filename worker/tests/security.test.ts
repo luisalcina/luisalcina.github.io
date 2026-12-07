@@ -30,6 +30,31 @@ function fixture(overrides = {}) {
   return { store, env, guard, call }
 }
 const ip = 'a'.repeat(64)
+test('analytics stores only bounded aggregate counts and never spends AI quota', async () => {
+  const { call, store } = fixture()
+  assert.equal((await call('/event', { event: 'page_view', source: 'linkedin' })).status, 200)
+  assert.equal((await call('/event', { event: 'cv_click', source: 'none' })).status, 200)
+  assert.equal((await call('/event', { event: 'page_view', source: 'linkedin', message: 'private text' })).status, 400)
+  assert.equal((await call('/event', { event: '__proto__', source: 'none' })).status, 400)
+  const report = await (await call('/analytics')).json()
+  assert.equal(report.days[0].events.page_view, 1)
+  assert.equal(report.days[0].sources.linkedin, 1)
+  assert.equal((await (await call('/status')).json()).requestsReserved, 0)
+  assert.ok(!JSON.stringify([...store.values]).includes('private text'))
+  for (let n = 0; n < 58; n++) await call('/event', { event: 'cv_click', source: 'none' })
+  assert.equal((await call('/event', { event: 'cv_click', source: 'none' })).status, 429)
+})
+test('analytics report is private and ingestion requires approved origin', async () => {
+  const { env } = fixture({ ADMIN_TOKEN: 'test-admin' })
+  assert.equal((await worker.fetch(new Request('https://worker/admin/analytics'), env)).status, 401)
+  assert.equal((await worker.fetch(new Request('https://worker/events', { method: 'POST', headers: { Origin: 'https://evil.example', 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'page_view', source: 'direct' }) }), env)).status, 403)
+})
+test('analytics removes counts outside the 30-day window', async () => {
+  const { store, guard } = fixture()
+  await store.put('analytics:2020-01-01', { day: '2020-01-01', events: {}, sources: {} })
+  await guard.alarm()
+  assert.equal(await store.get('analytics:2020-01-01'), undefined)
+})
 test('log review fails closed without a separate key and rejects mutation paths', async () => {
   assert.equal((await reviewLogs(new Request('https://worker/admin/openrouter/meta'), { OPENROUTER_API_KEY: 'site-key' })).status, 503)
   assert.equal((await reviewLogs(new Request('https://worker/admin/openrouter/delete', { method: 'POST' }), { OPENROUTER_API_KEY: 'site-key', OPENROUTER_REVIEW_KEY: 'read-only-test' })).status, 404)

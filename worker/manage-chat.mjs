@@ -4,15 +4,16 @@
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 const action = process.argv[2] || 'status'
-if (!['status', 'pause', 'resume'].includes(action)) throw new Error('Use: node manage-chat.mjs status|pause|resume')
+if (!['status', 'pause', 'resume', 'analytics'].includes(action)) throw new Error('Use: node manage-chat.mjs status|pause|resume|analytics')
 const token = randomBytes(32).toString('hex')
 const result = spawnSync('npx', ['wrangler', 'secret', 'bulk'], { input: JSON.stringify({ ADMIN_TOKEN: token }), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
 if (result.status !== 0) { console.error('Cloudflare authentication failed. Run npx wrangler login, then retry.'); process.exit(1) }
-const endpoint = action === 'status' ? 'status' : 'pause'
+const readOnly = ['status', 'analytics'].includes(action)
+const endpoint = readOnly ? action : 'pause'
 const options = {
-  method: action === 'status' ? 'GET' : 'POST',
+  method: readOnly ? 'GET' : 'POST',
   headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-  ...(action !== 'status' ? { body: JSON.stringify({ paused: action === 'pause' }) } : {}), signal: AbortSignal.timeout(15000)
+  ...(!readOnly ? { body: JSON.stringify({ paused: action === 'pause' }) } : {}), signal: AbortSignal.timeout(15000)
 }
 // Secret updates can reach Cloudflare locations at slightly different times.
 let response
